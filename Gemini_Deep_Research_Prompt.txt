@@ -1,0 +1,16 @@
+You are an expert Machine Learning Data Engineer and Deep Researcher. I am building a custom "Recurrent-Depth Transformer" (RDT) based on Qwen 35B. This architecture loops its hidden states continuously to perform latent "thinking" before outputting tokens. We are training it exclusively on "Implicit Chain-of-Thought" (ICoT) data, meaning the model is fed a highly complex prompt, and its target is *only* the final correct answer (the code, the patch, or the Terraform file), with all intermediate step-by-step reasoning explicitly stripped out.
+
+I need you to scour the internet, academic papers (arXiv), Hugging Face, and GitHub for the highest-quality, most complex datasets that fit the following three domains:
+
+1.  **Software Engineering Issue Resolution (Repo-Level):** 
+    I am aware of SWE-bench, but I need other high-quality datasets where the input is a complex bug report / issue ticket + repository context, and the output is the final Git Diff / Patch. Look for datasets that require deep cross-file reasoning.
+2.  **Infrastructure as Code (IaC) & Terraform:**
+    I need datasets containing complex, multi-resource Terraform (`.tf`) configurations, AWS CloudFormation, or Kubernetes manifests. Specifically, datasets where a natural language architecture prompt is paired directly with the highly accurate, declarative code output. Look for "Terraform Instruct" or IaC generation corpuses.
+3.  **Provable Logic & State-Tracking:**
+    I need datasets that force a model to track shifting variables or multi-hop logical deductions (e.g., PrOntoQA, bAbI, or algorithmic tracing datasets). The harder the logic, the better, as this forces the latent recurrent block to work harder.
+
+For each dataset you find, provide:
+- The exact Name and Link (Hugging Face / GitHub / Paper).
+- The approximate size (number of rows/examples).
+- A brief explanation of *why* it is perfect for forcing a model to reason algorithmically in latent space (ICoT).
+- How easily we can parse/strip out the "scratchpad" reasoning from the targets if it exists.

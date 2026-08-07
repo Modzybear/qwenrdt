@@ -1,0 +1,64 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading base model in 4-bit...
+Loading weights:   0%|          | 0/291 [00:00<?, ?it/s]Loading weights:   1%|▏         | 4/291 [00:00<00:10, 27.68it/s]Loading weights:  50%|█████     | 146/291 [00:00<00:00, 718.17it/s]Loading weights:  99%|█████████▉| 288/291 [00:00<00:00, 1006.36it/s]Loading weights: 100%|██████████| 291/291 [00:00<00:00, 838.62it/s] 
+Applying PEFT LoRA adapters...
+trainable params: 7,569,408 || all params: 471,557,120 || trainable%: 1.6052
+Wrapping model in QwenRDTWrapper. Slicing: Prelude=4, Recurrent=16, Coda=4 (Total: 24)
+Loading prepared dataset from disk...
+Generating train split: 0 examples [00:00, ? examples/s]Generating train split: 7473 examples [00:00, 162423.68 examples/s]
+Tokenizing dataset...
+Map:   0%|          | 0/7473 [00:00<?, ? examples/s]Map:  27%|██▋       | 2000/7473 [00:00<00:00, 13024.27 examples/s]Map:  54%|█████▎    | 4000/7473 [00:00<00:00, 13981.49 examples/s]Map:  80%|████████  | 6000/7473 [00:00<00:00, 14472.28 examples/s]Map: 100%|██████████| 7473/7473 [00:00<00:00, 14177.00 examples/s]Map: 100%|██████████| 7473/7473 [00:00<00:00, 14005.69 examples/s]
+Model and Data setup complete. Commencing training.
+Starting PoC training loop on real data for 1 epoch(s)...
+Epoch 1 | Step 0001 | Total Loss: 11.0625 | Friction: 0.1641 | Time: 1.51s
+Epoch 1 | Step 0002 | Total Loss: 11.0000 | Friction: 0.1631 | Time: 0.48s
+Epoch 1 | Step 0003 | Total Loss: 10.3125 | Friction: 0.1611 | Time: 0.46s
+Epoch 1 | Step 0004 | Total Loss: 10.2500 | Friction: 0.1582 | Time: 0.47s
+Epoch 1 | Step 0005 | Total Loss: 9.5000 | Friction: 0.1582 | Time: 0.47s
+Epoch 1 | Step 0006 | Total Loss: 8.9375 | Friction: 0.1533 | Time: 0.47s
+Epoch 1 | Step 0007 | Total Loss: 9.4375 | Friction: 0.1465 | Time: 0.47s
+Epoch 1 | Step 0008 | Total Loss: 9.8750 | Friction: 0.1445 | Time: 0.47s
+Epoch 1 | Step 0009 | Total Loss: 8.8125 | Friction: 0.1484 | Time: 0.47s
+Epoch 1 | Step 0010 | Total Loss: 8.3125 | Friction: 0.1445 | Time: 0.47s
+Epoch 1 | Step 0011 | Total Loss: 9.5000 | Friction: 0.1367 | Time: 0.47s
+Epoch 1 | Step 0012 | Total Loss: 8.1875 | Friction: 0.1270 | Time: 0.47s
+Epoch 1 | Step 0013 | Total Loss: 8.5625 | Friction: 0.1309 | Time: 0.47s
+Epoch 1 | Step 0014 | Total Loss: 7.5625 | Friction: 0.1221 | Time: 0.47s
+Epoch 1 | Step 0015 | Total Loss: 7.5625 | Friction: 0.1201 | Time: 0.47s
+Epoch 1 | Step 0016 | Total Loss: 7.7812 | Friction: 0.1211 | Time: 0.46s
+Epoch 1 | Step 0017 | Total Loss: 8.2500 | Friction: 0.1172 | Time: 0.46s
+Epoch 1 | Step 0018 | Total Loss: 9.0625 | Friction: 0.1162 | Time: 0.46s
+Epoch 1 | Step 0019 | Total Loss: 7.8750 | Friction: 0.1147 | Time: 0.46s
+Epoch 1 | Step 0020 | Total Loss: 8.0000 | Friction: 0.1123 | Time: 0.47s
+Epoch 1 | Step 0021 | Total Loss: 7.8438 | Friction: 0.1123 | Time: 0.47s
+Epoch 1 | Step 0022 | Total Loss: 7.8125 | Friction: 0.1104 | Time: 0.47s
+Epoch 1 | Step 0023 | Total Loss: 7.6562 | Friction: 0.1094 | Time: 0.47s
+Epoch 1 | Step 0024 | Total Loss: 7.3125 | Friction: 0.1064 | Time: 0.47s
+Epoch 1 | Step 0025 | Total Loss: 7.8125 | Friction: 0.1025 | Time: 0.47s
+Epoch 1 | Step 0026 | Total Loss: 8.9375 | Friction: 0.1035 | Time: 0.47s
+Epoch 1 | Step 0027 | Total Loss: 7.3438 | Friction: 0.1060 | Time: 0.47s
+Epoch 1 | Step 0028 | Total Loss: 7.3438 | Friction: 0.1050 | Time: 0.47s
+Epoch 1 | Step 0029 | Total Loss: 7.1250 | Friction: 0.1040 | Time: 0.47s
+Epoch 1 | Step 0030 | Total Loss: 6.5625 | Friction: 0.0991 | Time: 0.65s
+Epoch 1 | Step 0031 | Total Loss: 6.8750 | Friction: 0.1025 | Time: 0.48s
+Epoch 1 | Step 0032 | Total Loss: 7.5000 | Friction: 0.1006 | Time: 0.48s
+Epoch 1 | Step 0033 | Total Loss: 6.5625 | Friction: 0.0996 | Time: 0.48s
+Epoch 1 | Step 0034 | Total Loss: 7.1562 | Friction: 0.0996 | Time: 0.48s
+Epoch 1 | Step 0035 | Total Loss: 7.2500 | Friction: 0.0977 | Time: 0.48s
+Epoch 1 | Step 0036 | Total Loss: 6.9688 | Friction: 0.0996 | Time: 0.48s
+Epoch 1 | Step 0037 | Total Loss: 7.3438 | Friction: 0.1006 | Time: 0.47s
+Epoch 1 | Step 0038 | Total Loss: 7.0625 | Friction: 0.0962 | Time: 0.46s
+Epoch 1 | Step 0039 | Total Loss: 6.6250 | Friction: 0.1001 | Time: 0.46s
+Epoch 1 | Step 0040 | Total Loss: 6.5625 | Friction: 0.0996 | Time: 0.46s
+Epoch 1 | Step 0041 | Total Loss: 6.5938 | Friction: 0.1011 | Time: 0.46s
+Epoch 1 | Step 0042 | Total Loss: 6.6250 | Friction: 0.1006 | Time: 0.46s
+Epoch 1 | Step 0043 | Total Loss: 6.8125 | Friction: 0.0981 | Time: 0.46s
+Epoch 1 | Step 0044 | Total Loss: 7.4062 | Friction: 0.0996 | Time: 0.46s
+Epoch 1 | Step 0045 | Total Loss: 6.5312 | Friction: 0.0996 | Time: 0.47s
+Epoch 1 | Step 0046 | Total Loss: 6.3125 | Friction: 0.1016 | Time: 0.47s
+Epoch 1 | Step 0047 | Total Loss: 6.4062 | Friction: 0.1021 | Time: 0.47s
+Epoch 1 | Step 0048 | Total Loss: 5.9375 | Friction: 0.1040 | Time: 0.47s
+Epoch 1 | Step 0049 | Total Loss: 6.5312 | Friction: 0.1050 | Time: 0.47s
+Epoch 1 | Step 0050 | Total Loss: 6.2812 | Friction: 0.1030 | Time: 0.47s
+PoC max steps reached. Halting.
+Training run completed successfully.
