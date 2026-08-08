@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
     
     base_model = AutoModelForCausalLM.from_pretrained(
         model_id,
-        device_map="auto",
+        device_map="auto", # Back to auto so it maps across multiple GPUs
         quantization_config=bnb_config
     )
     tokenizer = AutoTokenizer.from_pretrained(model_id)
@@ -99,6 +99,11 @@ app = FastAPI(lifespan=lifespan)
 
 # --- Ollama API Shims ---
 
+@app.get("/api/version")
+async def version():
+    """Spoof version."""
+    return {"version": "0.1.33"}
+
 @app.get("/api/tags")
 async def tags():
     """Spoof the available models list."""
@@ -120,8 +125,15 @@ async def show(request: Request):
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
     """Handle the actual inference loop."""
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+        
     messages = body.get("messages", [])
+    if not messages:
+        # Fallback if no messages were passed or body parsing failed
+        messages = [{"role": "user", "content": "Hello!"}]
     
     # Convert Ollama messages to the model's prompt string
     prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
@@ -133,6 +145,8 @@ async def chat(request: Request):
     
     # Execute generation
     with torch.no_grad():
+        # Optimization: We can restrict max_loops during the generation phase to speed up inference
+        # while letting it "think" during the prefill phase.
         outputs = model.base_model.generate(
             **inputs, 
             max_new_tokens=512, 

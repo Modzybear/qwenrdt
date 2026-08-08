@@ -76,6 +76,13 @@ class QwenRDTWrapper(nn.Module):
         inputs_embeds = self.core_model.embed_tokens(input_ids)
         hidden_states = inputs_embeds
         
+        # Determine if we are in the Prefill phase or Decode (generation) phase
+        is_prefill = input_ids.shape[1] > 1
+        
+        # Optimization: Dynamic loop limits based on phase
+        # Let it "think" deeply when reading the prompt, but generate tokens faster
+        current_max_loops = self.max_loops if is_prefill else max(1, self.max_loops - 1)
+        
         position_ids = kwargs.get("position_ids", None)
         past_key_values = kwargs.get("past_key_values", None)
         use_cache = kwargs.get("use_cache", False)
@@ -139,10 +146,12 @@ class QwenRDTWrapper(nn.Module):
 
         # 3. Recurrent Block
         friction_loss = 0.0
+        ponder_loss = 0.0
         loop_similarities = []
         prev_hidden_states = hidden_states
+        loops_taken = current_max_loops
 
-        for loop_idx in range(self.max_loops):
+        for loop_idx in range(current_max_loops):
             driver_signal = self._get_fourier_driver(
                 seq_len=hidden_states.size(1), 
                 hidden_size=hidden_states.size(-1), 
@@ -153,7 +162,7 @@ class QwenRDTWrapper(nn.Module):
             hidden_states = hidden_states + driver_signal
             
             # Edge Case B: KV-Cache Duplication. We must only cache during the final latent loop.
-            is_final_loop = (loop_idx == self.max_loops - 1)
+            is_final_loop = (loop_idx == current_max_loops - 1)
             current_use_cache = use_cache if is_final_loop else False
 
             for layer in self.core_model.layers[self.recurrent_layers_range]:
@@ -162,10 +171,26 @@ class QwenRDTWrapper(nn.Module):
             if loop_idx > 0:
                 cos_sim = torch.nn.functional.cosine_similarity(prev_hidden_states, hidden_states, dim=-1)
                 loop_similarities.append(cos_sim.mean().item())
+                
+                # Dynamic Halting: If state stabilizes, break early!
+                if cos_sim.mean().item() > 0.985:
+                    loops_taken = loop_idx + 1
+                    # We can break early during inference. 
+                    # During training, we generally unroll the whole graph to calculate BPTT, 
+                    # but cutting it early here speeds up training too, at the cost of strict deterministic gradients.
+                    # For RDT efficiency, early break during training is highly desirable.
+                    break
+                    
                 if self.training:
-                    friction_loss += (1.0 - cos_sim).mean()
+                    # Escalating friction: later loops are penalized more to encourage early halting (Differentiable Ponder Cost)
+                    friction_loss += (1.0 - cos_sim).mean() * (loop_idx * 0.5)
                 
             prev_hidden_states = hidden_states
+            
+        if self.training:
+            # Ponder Cost: Explicit penalty for the sheer number of loops taken
+            ponder_tensor = torch.tensor(float(loops_taken), device=hidden_states.device, requires_grad=True)
+            ponder_loss = ponder_tensor * 0.05
 
         # 4. Coda
         for layer in self.core_model.layers[self.coda_layers_range]:
@@ -196,5 +221,7 @@ class QwenRDTWrapper(nn.Module):
             shift_labels = shift_labels.to(shift_logits.device)
             ce_loss = loss_fct(shift_logits, shift_labels)
             loss = ce_loss + (self.friction_weight * friction_loss)
+            if isinstance(ponder_loss, torch.Tensor):
+                loss = loss + ponder_loss
 
-        return {"loss": loss, "logits": logits, "friction_loss": friction_loss, "loop_similarities": loop_similarities}
+        return {"loss": loss, "logits": logits, "friction_loss": friction_loss, "ponder_loss": ponder_loss, "loop_similarities": loop_similarities}

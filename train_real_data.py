@@ -75,15 +75,15 @@ def setup_model_and_tokenizer():
     
     return rdt_model, tokenizer
 
-def prepare_dataloader(tokenizer, batch_size=2):
-    print("Loading prepared dataset from disk...")
-    dataset = load_dataset("json", data_files={"train": "data/gsm8k_implicit_cot_train.jsonl"})
+def prepare_dataloader(tokenizer, batch_size=1):
+    print("Loading Hybrid 'Grokking' dataset from disk...")
+    dataset = load_dataset("json", data_files={"train": "data/hybrid_grokking_train.jsonl"})
     
     def tokenize_fn(examples):
         return tokenizer(
             examples["text"], 
             truncation=True, 
-            max_length=128,  # Reduce max_length to fit in memory
+            max_length=256,  # Reduced back down to survive 32B BPTT graph limits
             padding="max_length"
         )
         
@@ -128,6 +128,10 @@ def train_loop(model, dataloader, epochs=1):
             else:
                 friction = outputs["friction_loss"]
                 
+            ponder = outputs.get("ponder_loss", 0.0)
+            if isinstance(ponder, torch.Tensor):
+                ponder = ponder.item()
+                
             # Backward pass
             loss.backward()
             # Edge Case C: Long-Context Gradient Explosion (Gradient Clipping)
@@ -139,16 +143,24 @@ def train_loop(model, dataloader, epochs=1):
             
             # Extract stabilization telemetry
             sim_str = ", ".join([f"{s:.3f}" for s in outputs.get("loop_similarities", [])])
-            print(f"Epoch {epoch+1} | Step {step:04d} | Total Loss: {loss.item():.4f} | Friction: {friction:.4f} | Sims: [{sim_str}] | Time: {t1-t0:.2f}s", flush=True)
+            print(f"Epoch {epoch+1} | Step {step:04d} | Loss: {loss.item():.3f} | Frict: {friction:.3f} | Ponder: {ponder:.3f} | Sims: [{sim_str}] | Time: {t1-t0:.2f}s", flush=True)
             
-            # Save checkpoint every 10 steps (for testing only)
-            if step % 10 == 0:
+            # Maintain only the most recent checkpoint to save disk space
+            if step % 500 == 0:
                 local_rank = int(os.environ.get("LOCAL_RANK", "0"))
                 if local_rank == 0:
                     print(f"Saving checkpoint at step {step}...")
+                    
+                    # Delete the previous checkpoint to prevent filling the disk
+                    prev_step = step - 500
+                    prev_path = f"./qwenrdt-checkpoint-{prev_step}"
+                    if os.path.exists(prev_path):
+                        import shutil
+                        print(f"Removing old checkpoint {prev_path}...")
+                        shutil.rmtree(prev_path)
+                        
                     # Save PEFT adapter weights properly
                     if hasattr(model, "base_model") and hasattr(model.base_model, "save_pretrained"):
-                        # This happens when model is QwenRDTWrapper and base_model is PeftModel
                         model.base_model.save_pretrained(f"./qwenrdt-checkpoint-{step}")
                     elif hasattr(model, "save_pretrained"):
                         model.save_pretrained(f"./qwenrdt-checkpoint-{step}")
