@@ -57,3 +57,12 @@ For a deep dive into the architecture, mathematics, and validation steps, see th
 * **[Hybrid Dataset Plan](./Hybrid_Dataset_Plan.md):** The blueprint for synthesizing the ~150k example "Grokking" dataset.
 * **[Edge Cases & Validation](./Edge_Cases_and_Validation_Runbook.md):** How we mitigate BPTT gradient explosions, KV-cache OOMs, and identity collapse.
 * **[Ollama Integration Guide](./Ollama_Integration_Guide.md):** Detailed breakdown of the FastAPI shim architecture.
+
+
+## ⚡ Inference Speed & Ponder Cost
+
+Because the model dynamically loops its transformer layers depending on question complexity (Adaptive Computation Time), a complex reasoning question may take significantly longer to generate than a simple factual question.
+
+If the model is too slow for your production needs, you can leverage the **Ponder Cost** baked into the `train_real_data.py` script. By running a large fine-tuning job on the `Hybrid Grokking` dataset, the model is mathematically penalized for taking too many latent loops. The gradients will compress the reasoning capability into fewer loops, natively speeding up the PyTorch `.generate()` throughput over time.
+
+For massive production scale (handling thousands of concurrent users), please see our documented strategies for converting the RDT graph into custom **vLLM** workers or utilizing offline **Knowledge Distillation**.

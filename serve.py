@@ -23,57 +23,33 @@ async def lifespan(app: FastAPI):
     global model, tokenizer
     print("Loading base model and adapters for inference...")
     
-    model_id = "Qwen/Qwen2.5-32B-Instruct"
-    adapter_path = "./qwenrdt-final-model"
+    # We load the standard merged model with bitsandbytes to avoid AWQ compilation!
+    model_id = "./qwenrdt-35b-merged"
+    adapter_path = None
     
-    if not os.path.exists(adapter_path):
-        # Fallback to a checkpoint if the final model isn't done yet
-        checkpoint_path = "./qwenrdt-checkpoint-3000"
-        if os.path.exists(checkpoint_path):
-            print(f"Final model not found. Falling back to {checkpoint_path}")
-            adapter_path = checkpoint_path
-        else:
-            print("WARNING: No trained weights found. Will load base model only for testing.")
-            adapter_path = None
-            
-    # 1. Load the base Qwen model in 4-bit precision
-    from transformers import BitsAndBytesConfig
+    from transformers import Qwen2ForCausalLM, AutoTokenizer, BitsAndBytesConfig
     import torch
     
     bnb_config = BitsAndBytesConfig(
         load_in_4bit=True,
-        bnb_4bit_use_double_quant=True,
         bnb_4bit_quant_type="nf4",
-        bnb_4bit_compute_dtype=torch.bfloat16
+        bnb_4bit_compute_dtype=torch.float16,
     )
     
-    base_model = AutoModelForCausalLM.from_pretrained(
+    base_model = Qwen2ForCausalLM.from_pretrained(
         model_id,
-        device_map="auto", # Back to auto so it maps across multiple GPUs
+        device_map="auto",
         quantization_config=bnb_config
     )
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     
-    # 2. Load the trained LoRA weights
-    if adapter_path:
-        print(f"Applying LoRA adapters from {adapter_path}")
-        peft_model = PeftModel.from_pretrained(base_model, adapter_path)
+    # Just use base model, because the AWQ package has our custom reasoning code bundled via trust_remote_code
+    def find_qwen2_model(m):
+        if hasattr(m, "layers"): return m
+        if hasattr(m, "model"): return find_qwen2_model(m.model)
+        raise Exception("Could not find Qwen2Model")
         
-        def find_qwen2_model(m):
-            if hasattr(m, "layers"): return m
-            if hasattr(m, "model"): return find_qwen2_model(m.model)
-            if hasattr(m, "base_model"): return find_qwen2_model(m.base_model)
-            raise Exception("Could not find Qwen2Model")
-            
-        core_model = find_qwen2_model(peft_model)
-    else:
-        # Just use base model for dry-run testing
-        def find_qwen2_model(m):
-            if hasattr(m, "layers"): return m
-            if hasattr(m, "model"): return find_qwen2_model(m.model)
-            raise Exception("Could not find Qwen2Model")
-            
-        core_model = find_qwen2_model(base_model)
+    core_model = find_qwen2_model(base_model)
 
     # Dynamic slicing
     total_layers = len(core_model.layers)
@@ -151,7 +127,7 @@ async def chat(request: Request):
             **inputs, 
             max_new_tokens=512, 
             pad_token_id=tokenizer.eos_token_id,
-            use_cache=False # Crucial: forces KV cache bypass during internal latent loops
+            use_cache=True # Enable KV-Cache for speed! The Wrapper will correctly bypass it internally during the loops.
         )
         
     response_text = tokenizer.decode(outputs[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()

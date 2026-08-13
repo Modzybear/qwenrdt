@@ -58,3 +58,12 @@ dist/
 
 # Python virtual environments
 venv/
+
+qwenrdt-*
+
+*.log
+**.log
+serve.log
+
+*.pt
+*.pid

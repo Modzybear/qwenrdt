@@ -36,18 +36,25 @@ def setup_model_and_tokenizer():
     # Edge Case C: Long-Context Gradient Explosion (Enable Checkpointing)
     base_model.gradient_checkpointing_enable()
     
-    print("Applying PEFT LoRA adapters...")
-    lora_config = LoraConfig(
-        r=16,
-        lora_alpha=32,
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
-        lora_dropout=0.05,
-        bias="none",
-        task_type="CAUSAL_LM"
-    )
+    checkpoint_dir = "./qwenrdt-checkpoint-11000"
     
-    peft_model = get_peft_model(base_model, lora_config)
-    peft_model.print_trainable_parameters()
+    if os.path.exists(checkpoint_dir) and os.path.exists(os.path.join(checkpoint_dir, "adapter_config.json")):
+        print(f"Resuming training from checkpoint: {checkpoint_dir}...")
+        from peft import PeftModel
+        peft_model = PeftModel.from_pretrained(base_model, checkpoint_dir, is_trainable=True)
+        peft_model.print_trainable_parameters()
+    else:
+        print("Applying NEW PEFT LoRA adapters...")
+        lora_config = LoraConfig(
+            r=16,
+            lora_alpha=32,
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+            lora_dropout=0.05,
+            bias="none",
+            task_type="CAUSAL_LM"
+        )
+        peft_model = get_peft_model(base_model, lora_config)
+        peft_model.print_trainable_parameters()
     
     def find_qwen2_model(m):
         if hasattr(m, "layers"): return m

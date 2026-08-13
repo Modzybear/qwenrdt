@@ -1,32 +1,41 @@
+import subprocess
 import time
-import requests
+import urllib.request
 import json
 import sys
 
-# print("Waiting for server to be ready...", flush=True)
-# while True:
-#     try:
-#         with open("serve.log", "r") as f:
-#             if "QwenRDT ready for inference." in f.read().split("Finished server process")[-1]:
-#                 break
-#     except Exception as e:
-#         print("Waiting for log file...", e)
-#     time.sleep(5)
+p = subprocess.Popen(['./venv/bin/python', 'serve.py'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
-print("Server is ready! Testing...", flush=True)
+ready = False
+while True:
+    line = p.stdout.readline()
+    if not line:
+        break
+    print(line, end='')
+    if "QwenRDT ready for inference" in line:
+        ready = True
+        break
+
+if not ready:
+    print("Server failed to start")
+    p.terminate()
+    sys.exit(1)
+
+print("Server is ready. Sending test request...")
+req = urllib.request.Request(
+    'http://localhost:11434/v1/chat/completions',
+    data=json.dumps({
+        "messages": [{"role": "user", "content": "What is 2+2?"}],
+        "stream": True
+    }).encode('utf-8'),
+    headers={'Content-Type': 'application/json'}
+)
+
 try:
-    response = requests.post(
-        "http://localhost:11434/v1/chat/completions",
-        json={
-            "model": "qwenrdt:latest",
-            "stream": True,
-            "messages": [{"role": "user", "content": "What is a recurrent depth transformer for LLMs?"}]
-        },
-        stream=True,
-        timeout=360
-    )
-    for line in response.iter_lines():
-        if line:
-            print(line.decode('utf-8'), flush=True)
+    with urllib.request.urlopen(req) as response:
+        for line in response:
+            print(line.decode('utf-8'), end='')
 except Exception as e:
-    print(f"Error: {e}")
+    print(f"Request failed: {e}")
+
+p.terminate()
