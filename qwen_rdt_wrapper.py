@@ -9,7 +9,7 @@ from transformers.cache_utils import DynamicCache
 import math
 import copy
 
-class QwenRDTWrapper(nn.Module):
+class QwenRDTWrapper(PreTrainedModel):
     """
     Recurrent-Depth Transformer (RDT) Wrapper for Qwen 3.6 35B-A3B MoE.
     Implements continuous latent reasoning with a recurrent block and Fourier driver signal.
@@ -23,16 +23,19 @@ class QwenRDTWrapper(nn.Module):
         coda_layers: int = 8,
         friction_weight: float = 0.1
     ):
-        super().__init__()
+        # We must call nn.Module init because PreTrainedModel enforces 
+        # strict architecture checks that block "sdpa" inside arbitrary wrappers.
+        nn.Module.__init__(self)
         self.base_model = base_model
         
         def find_qwen2_model(m):
-            if hasattr(m, "layers"):
+            if hasattr(m, "layers") and isinstance(m.layers, nn.ModuleList):
                 return m
-            if hasattr(m, "model"):
-                return find_qwen2_model(m.model)
-            if hasattr(m, "base_model"):
-                return find_qwen2_model(m.base_model)
+            for name, child in m.named_children():
+                try:
+                    return find_qwen2_model(child)
+                except Exception:
+                    continue
             raise Exception("Could not find Qwen2Model")
             
         self.core_model = find_qwen2_model(self.base_model)
@@ -41,8 +44,16 @@ class QwenRDTWrapper(nn.Module):
         self.max_loops = max_loops
         self.friction_weight = friction_weight
         
+        # Qwen 3.8-27B has 64 layers. 
+        # We observed the Semantic Plateau starts at block 3 (layer 12) and ends at block 13 (layer 52).
+        # We must align slicing to macro-blocks of 4 (3x DeltaNet + 1x Attention).
+        prelude_layers = 12
+        recurrent_layers = 40
+        coda_layers = 12
+        
         # Validate layer slicing
         total_layers = len(self.core_model.layers)
+        assert prelude_layers + recurrent_layers + coda_layers == total_layers, f"Slicing must equal total layers ({total_layers})"
         
         self.prelude_layers_range = slice(0, prelude_layers)
         self.recurrent_layers_range = slice(prelude_layers, prelude_layers + recurrent_layers)
@@ -90,13 +101,20 @@ class QwenRDTWrapper(nn.Module):
         hidden_states = inputs_embeds
         
         # Determine if we are in the Prefill phase or Decode (generation) phase
-        is_prefill = input_ids.shape[1] > 1
-        
-        # Optimization: Dynamic loop limits based on phase
-        # Let it "think" deeply when reading the prompt, but generate tokens faster
-        # If input_ids length > 1, we are in prefill. If == 1, we are in decode (generating single tokens)
         is_prefill = input_ids.shape[1] > 1 if input_ids is not None else False
-        current_max_loops = self.max_loops if is_prefill else 1
+        think_mask = kwargs.get("think_mask", None)
+        
+        # If we are in generation mode and currently inside a think block, max loops is max_loops
+        in_think_block = False
+        if input_ids is not None and not is_prefill:
+            think_token_id = 248068
+            end_think_token_id = 248069
+            has_think = (input_ids == think_token_id).any().item()
+            has_end_think = (input_ids == end_think_token_id).any().item()
+            in_think_block = has_think and not has_end_think
+        
+        # Let it "think" deeply when reading the prompt, but generate tokens faster
+        current_max_loops = self.max_loops if is_prefill or in_think_block else 1
         
         position_ids = kwargs.get("position_ids", None)
         past_key_values = kwargs.get("past_key_values", None)
@@ -140,17 +158,38 @@ class QwenRDTWrapper(nn.Module):
         
         # Helper to execute a single layer
         def execute_layer(layer, hs, override_use_cache=None):
-            layer_idx = getattr(layer.self_attn, 'layer_idx', 0)
-            layer_type = self.config.layer_types[layer_idx] if hasattr(self.config, 'layer_types') else 'full_attention'
-            out = layer(
-                hs,
-                attention_mask=causal_mask_mapping[layer_type],
-                position_embeddings=position_embeddings,
-                position_ids=position_ids,
-                past_key_values=past_key_values,
-                use_cache=use_cache if override_use_cache is None else override_use_cache,
-                **kwargs
-            )
+            # Dynamic layer execution supporting MoE/DeltaNet architectures
+            layer_kwargs = {
+                "use_cache": use_cache if override_use_cache is None else override_use_cache,
+            }
+            
+            # Extract additional kwargs that might be required by custom architecture FIRST
+            for k, v in kwargs.items():
+                layer_kwargs[k] = v
+                
+            # Handle standard Attention vs DeltaNet argument requirements
+            # However, linear_attn (DeltaNet) layers do NOT take position_embeddings and will crash if provided.
+            if hasattr(layer, "self_attn") or hasattr(layer, "linear_attn") or hasattr(layer, "mlp"):
+                # Safely extract layer idx regardless of architecture
+                layer_idx = 0
+                if hasattr(layer, "self_attn") and layer.self_attn is not None:
+                    layer_idx = getattr(layer.self_attn, 'layer_idx', getattr(layer, 'layer_idx', 0))
+                elif hasattr(layer, "linear_attn") and layer.linear_attn is not None:
+                    layer_idx = getattr(layer.linear_attn, 'layer_idx', getattr(layer, 'layer_idx', 0))
+                else:
+                    layer_idx = getattr(layer, 'layer_idx', 0)
+                    
+                layer_type = self.config.layer_types[layer_idx] if hasattr(self.config, 'layer_types') else 'full_attention'
+                layer_kwargs["attention_mask"] = causal_mask_mapping.get(layer_type, None)
+                layer_kwargs["position_ids"] = position_ids
+                layer_kwargs["past_key_values"] = past_key_values
+                
+                # In Qwen3.6, even if it's an MoE layer without a dedicated attention block, 
+                # the top-level Qwen3_5MoeDecoderLayer.forward() signature absolutely requires position_embeddings
+                layer_kwargs["position_embeddings"] = position_embeddings
+                
+            out = layer(hs, **layer_kwargs)
+            
             if isinstance(out, tuple):
                 return out[0]
             return out
@@ -195,14 +234,38 @@ class QwenRDTWrapper(nn.Module):
                     break
                     
                 if self.training:
-                    friction_loss += (1.0 - cos_sim).mean() * (loop_idx * 0.5)
+                    # Friction loss calculated per token
+                    loop_friction = (1.0 - cos_sim) * (loop_idx * 0.5)
+                    if think_mask is not None:
+                        think_mask = think_mask.to(cos_sim.device)
+                        # think_mask: 1 for normal tokens, 0 for think tokens
+                        # cos_sim shape: [batch, seq_len]
+                        # Apply mask and compute mean over active tokens
+                        masked_friction = loop_friction * think_mask
+                        friction_loss += masked_friction.sum() / (think_mask.sum() + 1e-5)
+                    else:
+                        if in_think_block:
+                            friction_loss += 0.0
+                        else:
+                            friction_loss += loop_friction.mean()
                 
             prev_hidden_states = hidden_states
             
         if self.training:
-            # Ponder Cost: Explicit penalty for the sheer number of loops taken
-            ponder_tensor = torch.tensor(float(loops_taken), device=hidden_states.device, requires_grad=True)
-            ponder_loss = ponder_tensor * 0.05
+            # PONDER LOSS: Dynamic computation penalty.
+            ponder_penalty_base = 0.01 * (float(loops_taken) ** 2)
+            
+            if think_mask is not None:
+                think_mask = think_mask.to(hidden_states.device)
+                # Apply ponder penalty only to non-think tokens
+                ponder_penalty_tensor = torch.full_like(think_mask, ponder_penalty_base, dtype=hidden_states.dtype)
+                ponder_penalty_tensor = ponder_penalty_tensor * think_mask
+                ponder_val = ponder_penalty_tensor.sum() / (think_mask.sum() + 1e-5)
+            else:
+                ponder_val = 0.0 if in_think_block else ponder_penalty_base
+                
+            ponder_tensor = torch.tensor(ponder_val, device=hidden_states.device, requires_grad=True)
+            ponder_loss = ponder_tensor
 
         # 4. Coda
         for layer in self.core_model.layers[self.coda_layers_range]:
@@ -232,8 +295,14 @@ class QwenRDTWrapper(nn.Module):
             shift_labels = shift_labels.view(-1)
             shift_labels = shift_labels.to(shift_logits.device)
             ce_loss = loss_fct(shift_logits, shift_labels)
+            
+            # Ensure friction loss is on the same device as ce_loss
+            if isinstance(friction_loss, torch.Tensor):
+                friction_loss = friction_loss.to(ce_loss.device)
+                
             loss = ce_loss + (self.friction_weight * friction_loss)
             if isinstance(ponder_loss, torch.Tensor):
+                ponder_loss = ponder_loss.to(ce_loss.device)
                 loss = loss + ponder_loss
 
         return {"loss": loss, "logits": logits, "friction_loss": friction_loss, "ponder_loss": ponder_loss, "loop_similarities": loop_similarities}

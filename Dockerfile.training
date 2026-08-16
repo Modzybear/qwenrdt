@@ -1,0 +1,17 @@
+FROM nvcr.io/nvidia/pytorch:24.03-py3
+
+# The NVIDIA PyTorch container comes with almost everything pre-installed
+# (PyTorch, DeepSpeed, Accelerate, FlashAttention, TransformerEngine).
+# We just need to update transformers and peft to the specific versions 
+# that support the Qwen3.6 MoE architecture.
+
+RUN pip install --no-cache-dir --upgrade \
+    torch==2.5.0 torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121 && \
+    pip install --no-cache-dir --upgrade \
+    "transformers>=5.0" \
+    peft==0.10.0 \
+    datasets \
+    deepspeed==0.15.0 \
+    typing-extensions>=4.10.0
+
+WORKDIR /workspace

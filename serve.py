@@ -111,8 +111,14 @@ async def chat(request: Request):
         # Fallback if no messages were passed or body parsing failed
         messages = [{"role": "user", "content": "Hello!"}]
     
+    tools = body.get("tools", None)
+    
     # Convert Ollama messages to the model's prompt string
-    prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    if tools:
+        prompt = tokenizer.apply_chat_template(messages, tools=tools, tokenize=False, add_generation_prompt=True)
+    else:
+        prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        
     inputs = tokenizer(prompt, return_tensors="pt").to(model.core_model.device)
     
     print(f"Received inference request. Executing RDT continuous reasoning loop...")
@@ -132,6 +138,30 @@ async def chat(request: Request):
         
     response_text = tokenizer.decode(outputs[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
     
+    # Parse potential Qwen-style XML tool calls
+    import re
+    import json
+    
+    tool_calls = []
+    pattern = r"<tool_call>\s*(.*?)\s*</tool_call>"
+    matches = list(re.finditer(pattern, response_text, re.DOTALL))
+    clean_text = re.sub(pattern, "", response_text, flags=re.DOTALL).strip()
+    
+    for i, match in enumerate(matches):
+        try:
+            call_data = json.loads(match.group(1))
+            tool_calls.append({
+                "index": i,
+                "id": f"call_qwen_{i}",
+                "type": "function",
+                "function": {
+                    "name": call_data.get("name", ""),
+                    "arguments": json.dumps(call_data.get("arguments", {}))
+                }
+            })
+        except Exception as e:
+            print("Failed to parse tool call:", e)
+    
     if stream:
         # Simulate an SSE stream chunk for codecuttlectl
         async def event_stream():
@@ -150,6 +180,13 @@ async def chat(request: Request):
             yield f"data: {json.dumps(chunk)}\n\n"
             await asyncio.sleep(0.1)
             
+            # Content/Tool chunk
+            delta = {"role": "assistant"}
+            if clean_text or not tool_calls:
+                delta["content"] = clean_text
+            if tool_calls:
+                delta["tool_calls"] = tool_calls
+                
             chunk = {
                 "id": "chatcmpl-qwenrdt",
                 "object": "chat.completion.chunk",
@@ -157,7 +194,7 @@ async def chat(request: Request):
                 "model": body.get("model", "qwenrdt:latest"),
                 "choices": [{
                     "index": 0,
-                    "delta": {"role": "assistant", "content": response_text},
+                    "delta": delta,
                     "finish_reason": None
                 }]
             }
@@ -173,7 +210,7 @@ async def chat(request: Request):
                 "choices": [{
                     "index": 0,
                     "delta": {},
-                    "finish_reason": "stop"
+                    "finish_reason": "tool_calls" if tool_calls else "stop"
                 }],
                 "usage": {
                     "prompt_tokens": len(inputs["input_ids"][0]),
@@ -188,6 +225,13 @@ async def chat(request: Request):
         return StreamingResponse(event_stream(), media_type="text/event-stream")
         
     # Standard JSON response (non-streaming)
+    message = {
+        "role": "assistant",
+        "content": clean_text if clean_text or not tool_calls else None
+    }
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+
     response_json = {
         "id": "chatcmpl-qwenrdt",
         "object": "chat.completion",
@@ -195,11 +239,8 @@ async def chat(request: Request):
         "model": body.get("model", "qwenrdt:latest"),
         "choices": [{
             "index": 0,
-            "message": {
-                "role": "assistant",
-                "content": response_text
-            },
-            "finish_reason": "stop"
+            "message": message,
+            "finish_reason": "tool_calls" if tool_calls else "stop"
         }],
         "usage": {
             "prompt_tokens": len(inputs["input_ids"][0]),

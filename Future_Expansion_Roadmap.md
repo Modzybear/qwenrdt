@@ -39,3 +39,17 @@ If you find the RDT model degrades in reasoning quality when prompts exceed 8k t
     1. Apply **Ring Attention** or **Sequence Parallelism** (e.g., DeepSpeed Ulysses). This partitions the sequence length itself across the 4 GPUs (GPU 0 handles tokens 1-1024, GPU 1 handles 1025-2048, etc.).
     2. Train on long-context datasets (e.g., entire GitHub repositories at once).
     3. The BPTT graph is now distributed dimensionally across the GPUs, allowing the RDT loop to train on massive contexts without memory fragmentation.
+
+---
+
+## 3. Knowledge Distillation: The 2.4T to 27B Pipeline
+
+Given the release of the massive Qwen3.8-2.4T-A95B MoE, we have access to a state-of-the-art reasoning oracle. While the 2.4T model is too large for local hardware constraints, we will leverage it to enhance the 27B model's capabilities in future refinements.
+
+### The Strategy: Distilling Latent Reasoning Traces
+Instead of training the 2.4T model, we will use it to generate highly sophisticated reasoning traces, which will be embedded into our 27B RDT loops.
+
+1.  **Teacher Generation:** Run the Qwen3.8-2.4T model on a multi-node cluster (or API) to process our hardest agentic/coding datasets. Because Qwen 3.8 natively supports `<think>` modes, the 2.4T model will output expansive, step-by-step logic chains and intermediate computations.
+2.  **Dataset Construction:** Extract the `<think>` blocks and the final trajectories from the 2.4T model. Filter for successful outcomes to create a highly curated dataset of "oracle reasoning."
+3.  **Student RDT Loop Injection:** We will train our `Qwen3.8-27B` base model + our `QwenRDTWrapper` loops on these specific distillation traces. The objective is to train the adapter layers and recurrent loops inside the 27B model to autonomously replicate the internal state representations and logic depth originally produced by the 2.4T parameter model. 
+4.  **Result:** The 27B model (deployable on a single 8x A100 node) learns to apply the heavy "pondering" behavior of a trillion-parameter model, using dynamic depth-wise looping (RDT) to compensate for its smaller parameter count.

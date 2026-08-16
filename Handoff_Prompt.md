@@ -1,33 +1,28 @@
-# QwenRDT Continuity & Handoff Prompt
+# QwenRDT Continuity & Handoff Prompt: Qwen 3.8 Migration
 
-You are taking over an advanced architectural project where we have successfully trained and deployed a custom **Recurrent-Depth Transformer (RDT)** based on Qwen 32B using PyTorch, PEFT LoRA, and DeepSpeed. 
+You are taking over an advanced architectural project where we are building, training, and deploying a custom **Recurrent-Depth Transformer (RDT)**. Our custom `QwenRDTWrapper` implements "pondering" by dynamically looping through internal Transformer layers, penalized by a friction loss.
 
-This model uses **Adaptive Computation Time (ACT)** via a Backpropagation Through Time (BPTT) loop to perform continuous latent reasoning.
+We are currently transitioning our base models from Qwen 3.6 to the newly released **Qwen 3.8** family.
 
-## 1. What Has Been Built & Working
-*   **The Model:** `QwenRDTWrapper` in `qwen_rdt_wrapper.py`. It dynamically slices the model into Prelude, Recurrent Block, and Coda. It uses a Fourier Driver signal for pacing and Cosine Similarity for early-halting (ACT).
-*   **The Training:** We successfully completed a massive DeepSpeed ZeRO-3 multi-GPU fine-tuning run on a 42k-example Hybrid dataset (Math, Logic, and Software Engineering git patches) using **Implicit Chain-of-Thought (ICoT)** constraints. 
-*   **The Ponder Cost:** We implemented a differentiable Ponder Cost (`ponder_loss = loops_taken * 0.05`) to force the BPTT gradients to compress the reasoning loops into faster state representations.
-*   **The Artifacts:** The training successfully generated `./qwenrdt-checkpoint-11000`. We also ran a `merge_and_export.py` script that fused these 134 Million LoRA parameters into the base FP16 model, saving a standalone 62GB model to `./qwenrdt-35b-merged`.
+## Hard-Fought Lessons & Technical Context
+Before starting, you must understand the infrastructure and codebase roadblocks we've already solved:
 
-## 2. The Current State of `serve.py`
-We built a FastAPI shim (`serve.py`) to bypass standard C++ inference engines. It explicitly mocks the OpenAI API (`/v1/chat/completions`) and streams Server-Sent Events (SSE) including an initial "Unrolling latent space..." reasoning chunk to prevent the `codecuttlectl` Go harness from timing out.
+1. **Hardware / NVLink (AWS P4d/A100s):** The AWS host requires the exact matching `nvidia-fabricmanager` (e.g., matching driver `595.71.05`) to be running. If it's missing or mismatched, PyTorch will instantly throw `CUDA Error 802: system not yet initialized` because UVM and NVLink fail to bind. 
+2. **Docker Network / VPC Rate Limiting:** AWS limits DNS queries (1024/sec/ENI). Heavy `pip install` commands during Docker rebuilds frequently fail with `[Errno -2] Name or service not known`. Avoid unnecessary Docker rebuilds or configure deterministic DNS if you must build.
+3. **DeepSpeed ZeRO-3 Initialization:** To prevent host RAM / GPU VRAM OOM crashes on massive models, the `AutoModel` *must* be instantiated strictly inside the `deepspeed.zero.Init()` context manager. 
+4. **The "Nested Config" CUDA Assert Crash:** Newer Qwen multimodal models hide their actual `vocab_size` (e.g., 248,320) inside a nested `text_config` JSON dictionary. If you load it using an older `transformers` version or a patched `qwen2_moe` config, it defaults to the wrong vocab size (~151k). When the tokenizer feeds token IDs >151k, it causes a fatal `CUDA error: device-side assert triggered` (out-of-bounds index) in `Indexing.cu`. *Fix:* Always hoist the nested `text_config` dictionary properties to the root `config` object dynamically before instantiating the model.
+5. **Gradient Checkpointing:** Massive BPTT (Backpropagation Through Time) unrolls in the RDT loops require gradient checkpointing. 
 
-**Crucial Hard-Fought Lessons:**
-1.  **VRAM vs PCIe:** We initially tried to run the 32B model in 4-bit precision on a single GPU (`device_map={"": 0}`) to avoid slow PCIe transfers during loop unrolling. However, the BPTT activations blew past the 24GB limit, causing an instant `CUDA Out of Memory`. You *must* use `device_map="auto"` to split the model across GPUs, accepting the slower inference speed.
-2.  **KV-Cache Explosion:** Inside `QwenRDTWrapper`, `use_cache` *must* be forcefully evaluated to `False` until the final loop to prevent $O(N)$ VRAM explosion per generated token.
-3.  **Hugging Face Recursion Bug:** When using `trust_remote_code=True` on a local merged folder, `AutoModelForCausalLM` recursively calls its own `AutoConfig` resulting in an infinite stack trace. We bypassed this by explicitly mapping the base classes instead of using `auto_map`.
+## Phase 1: New Session Objectives
 
-## 3. The Current Obstacle (Why we are handing off)
-We were in the middle of launching `serve.py` after a workspace restart, but it is failing with a C++ / CUDA compilation error inside the `gptqmodel` / `awq` package:
-```text
-error: data member initializer is not allowed
-2 errors detected in the compilation of ".../gptqmodel_ext/marlin/gptq_marlin_fp16.cu".
-ModuleNotFoundError: Marlin torch.ops kernels are not properly installed.
-```
-This is a side effect of `AutoAWQ` and `gptqmodel` attempting to JIT-compile custom Marlin GPU kernels using the outdated `CUDA 11.5` driver natively installed on the host machine.
+Alibaba just released the open weights for Qwen 3.8, which feature massive improvements. Your immediate first tasks for this session are:
 
-## Your Immediate Tasks:
-1.  Read the code in `qwen_rdt_wrapper.py` and `serve.py` to understand the ACT and FastAPI integrations.
-2.  Resolve the `serve.py` Marlin/CUDA compilation crash. (Hint: We are just trying to load the model for testing. You may need to bypass or uninstall the `gptqmodel` library, or explicitly instruct `serve.py` to load the standard 4-bit config via `bitsandbytes` without triggering the AWQ/Marlin compilation path).
-3.  Once `serve.py` starts cleanly and prints `QwenRDT ready for inference`, confirm the Go harness (`codecuttlectl`) can hit it successfully.
+1. **Ingest the Documentation:** Scrape and ingest the documentation for the new models:
+   - https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B
+   - https://huggingface.co/Qwen/Qwen3.8-27B
+2. **Architecture Breakdown:** Give me a rundown of these new models. How is their architecture fundamentally different from the Qwen 3.6 (e.g., `qwen3_5_moe`) models we were working on?
+3. **Run Strategy:** Explain how to run them in our current 8x A100 environment.
+4. **Serving & Triton Optimization:** How can we potentially optimize serving them? Specifically, how can we leverage our learning with custom Triton kernels to make serving these models (combined with our custom RDT recurrent loops) as fast as possible?
+5. **Project Roadmap:** Outline the concrete next steps for our RDT goals given these new base models.
+
+*Do not start writing training loops until we discuss the Phase 1 architectural rundown.*
