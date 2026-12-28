@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qwenrdt"
+version = "0.1.0"
+description = "Clean reproduction recipes and research hub for Glass-Box Recurrent-Depth Qwen3 (Looped-v1 & Flash-v1)."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = [
+  "torch>=2.3.0",
+  "transformers>=4.48.0",
+  "peft>=0.12.0",
+  "safetensors>=0.4.3",
+  "huggingface_hub>=0.25.0",
+  "loop-otel @ git+https://github.com/Modzybear/loop-otel.git",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6.0",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
